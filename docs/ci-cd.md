@@ -42,3 +42,10 @@ cat ~/.ssh/deploy_key.pub >> ~/.ssh/authorized_keys
 - Squash commit message: PR title + description
 - Auto-delete head branches after merge
 - Auto-merge enabled
+- Branch protection: required checks `backend` + `frontend`, **not** strict (branches don't need to be up to date), so Dependabot PRs never stall in BEHIND
+- Dependabot alerts + automated security updates enabled
+
+## Dependency updates (hands-off)
+- `.github/dependabot.yml`: weekly, grouped (one minor/patch PR per ecosystem: `uv`, `npm`, `github-actions`), with a **cooldown** of 3 days (7 for majors), so a release has to be out that long before it's proposed. Security updates skip the cooldown.
+- `.github/workflows/dependabot-automerge.yml`: turns on GitHub auto-merge for each Dependabot PR (it squash-merges once the required checks pass). When CI passes, a second job waits for that merge and then dispatches CI on `main`, which triggers Deploy the normal way. The dispatch is needed because merges made by `GITHUB_TOKEN` or auto-merge don't fire `push` workflows. Before this, Dependabot merges were never deployed.
+- The only time a human is needed is when CI fails on a Dependabot PR (usually a major version with breaking changes).
