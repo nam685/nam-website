@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
 
 from website.models import PriceSnapshot, Ticker
@@ -330,6 +331,26 @@ class TestECBAdapter:
         assert len(result) == 3
         assert result[0] == (date(2026, 1, 1), Decimal("2.6500"))
         assert result[2] == (date(2026, 3, 1), Decimal("2.6800"))
+
+    @patch("website.services.ecb.httpx.get")
+    def test_requests_only_the_needed_window(self, mock_get):
+        mock_get.return_value = MagicMock(status_code=200, text="TIME_PERIOD,OBS_VALUE\n")
+        fetch_ecb("FM.M.U2.EUR.4F.BB.U2_10Y.YLD", days=365)
+        start = mock_get.call_args.kwargs["params"]["startPeriod"]
+        assert start == (date.today() - timedelta(days=365)).strftime("%Y-%m")
+
+    @patch("website.services.ecb.httpx.get")
+    def test_retries_once_on_timeout(self, mock_get):
+        ok = MagicMock(status_code=200, text="TIME_PERIOD,OBS_VALUE\n2026-03,2.68\n")
+        mock_get.side_effect = [httpx.ReadTimeout("slow"), ok]
+        assert len(fetch_ecb("FM.M.U2.EUR.4F.BB.U2_10Y.YLD", days=36500)) == 1
+        assert mock_get.call_count == 2
+
+    @patch("website.services.ecb.httpx.get", side_effect=httpx.ReadTimeout("slow"))
+    def test_gives_up_after_second_timeout(self, mock_get):
+        with pytest.raises(httpx.ReadTimeout):
+            fetch_ecb("FM.M.U2.EUR.4F.BB.U2_10Y.YLD")
+        assert mock_get.call_count == 2
 
 
 # --- Sync management command tests ---

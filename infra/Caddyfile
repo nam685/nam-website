@@ -15,7 +15,12 @@ nam685.de {
 
     # Django API
     handle /api/* {
-        reverse_proxy localhost:8000
+        reverse_proxy localhost:8000 {
+            # Receive request bodies (uploads) fully in Caddy before handing them to gunicorn, so a slow
+            # client uplink can't pin a gunicorn worker until its 120s timeout. Bodies above this still
+            # stream through (gunicorn's gthread workers keep that to one thread, not a whole worker).
+            request_buffers 32MiB
+        }
     }
 
     # Audiobook audio files — served via Django with signed-token auth, NOT directly
