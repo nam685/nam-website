@@ -20,11 +20,16 @@ def fetch_ecb(provider_id: str, days: int = 365) -> list[tuple[date, Decimal]]:
 
     cutoff = date.today() - timedelta(days=days)
 
-    resp = httpx.get(
-        f"{BASE_URL}/{flow_ref}/{key}",
-        params={"format": "csvdata"},
-        timeout=30,
-    )
+    # The ECB API is intermittently very slow to answer (seen 8s, 22s and >30s for the same query),
+    # which failed the daily sync. Only ask for the window we keep, allow a long read, and retry once.
+    params = {"format": "csvdata", "startPeriod": cutoff.strftime("%Y-%m")}
+    for attempt in range(2):
+        try:
+            resp = httpx.get(f"{BASE_URL}/{flow_ref}/{key}", params=params, timeout=httpx.Timeout(90, connect=10))
+            break
+        except httpx.TimeoutException:
+            if attempt == 1:
+                raise
     resp.raise_for_status()
 
     reader = csv.DictReader(io.StringIO(resp.text))

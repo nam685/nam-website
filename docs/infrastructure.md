@@ -272,6 +272,12 @@ nvm use 20
 nvm alias default 20
 ```
 
+**Prefer IPv4 for outbound connections.** This VPS's IPv6 routing is flaky: some Google API and ECB addresses refuse or time out over v6. `curl` papers over it with happy-eyeballs, but Python's `httpx` doesn't. So make the resolver return IPv4 addresses first, system-wide:
+
+```bash
+echo 'precedence ::ffff:0:0/96  100' | sudo tee -a /etc/gai.conf
+```
+
 ### 2. Install Caddy
 
 ```bash

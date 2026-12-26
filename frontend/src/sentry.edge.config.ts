@@ -11,5 +11,9 @@ if (dsn) {
     dsn,
     sendDefaultPii: false,
     beforeSend: scrubSentryEvent,
+    // Internet-wide scanners POST fake Server Action IDs ("x", "0", ...) probing for RSC
+    // exploits; Next rejects them. ~5-30/day, pure noise. Real stale-deploy mismatches
+    // would show up the same way but are harmless (the client reloads).
+    ignoreErrors: [/Failed to find Server Action/],
   });
 }

@@ -1,4 +1,5 @@
 import contextlib
+import re
 from collections.abc import Iterator
 
 import sentry_sdk
@@ -17,12 +18,26 @@ def init_sentry(dsn: str) -> None:
     )
 
 
-def scrub_event(event: dict, _hint: dict) -> dict:
-    """Strip sensitive data before an event leaves this process for Sentry.
+_IGNORED_LOG_PATTERNS = (
+    # Celery logs this at ERROR whenever systemd restarts the worker: every deploy, and every morning when
+    # unattended-upgrades' needrestart bounces services. Expected, not actionable.
+    re.compile(r"Process '[\w-]+' pid:\d+ exited with 'signal 15 \(SIGTERM\)'"),
+)
+
+
+def _is_ignored(event: dict) -> bool:
+    message = (event.get("logentry") or {}).get("formatted") or (event.get("logentry") or {}).get("message") or ""
+    return any(p.search(message) for p in _IGNORED_LOG_PATTERNS)
+
+
+def scrub_event(event: dict, _hint: dict) -> dict | None:
+    """Drop known-noise events, and strip sensitive data before an event leaves this process for Sentry.
 
     This app carries admin tokens and OAuth client secrets in request
     headers/bodies/query strings that must never reach Sentry's servers.
     """
+    if _is_ignored(event):
+        return None
     request = event.get("request")
     if request:
         headers = request.get("headers")

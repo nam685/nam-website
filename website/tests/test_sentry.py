@@ -83,3 +83,17 @@ class TestCronCheckin:
         _, second_call = mock_checkin.call_args_list
         assert second_call.kwargs["check_in_id"] == "checkin-id-456"
         assert second_call.kwargs["status"] == "error"
+
+
+class TestNoiseFilter:
+    def test_drops_celery_sigterm_on_restart(self):
+        event = {"logentry": {"formatted": "Process 'ForkPoolWorker-1' pid:986975 exited with 'signal 15 (SIGTERM)'"}}
+        assert scrub_event(event, {}) is None
+
+    def test_keeps_other_celery_signals(self):
+        event = {"logentry": {"formatted": "Process 'ForkPoolWorker-1' pid:1 exited with 'signal 9 (SIGKILL)'"}}
+        assert scrub_event(event, {}) is event
+
+    def test_keeps_ordinary_errors(self):
+        event = {"logentry": {"message": "sync_prices completed with 1 ticker error(s)"}}
+        assert scrub_event(event, {}) is event

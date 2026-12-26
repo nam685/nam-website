@@ -6,7 +6,7 @@ Requires=docker.service
 [Service]
 User=nam
 WorkingDirectory=/home/nam/nam-website-deploy
-ExecStart=/usr/local/bin/bws run --project-id ffbc63d1-23df-41c4-a2ff-b49300cf115c -- /home/nam/nam-website-deploy/.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 --timeout 120
+ExecStart=/usr/local/bin/bws run --project-id ffbc63d1-23df-41c4-a2ff-b49300cf115c -- /home/nam/nam-website-deploy/.venv/bin/gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 --worker-class gthread --threads 4 --timeout 120
 EnvironmentFile=/etc/nam-website/bws-token
 Restart=always
 RestartSec=3
