@@ -3,15 +3,19 @@ name: Dependabot auto-merge
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  push:
-    branches: [main]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
 
 permissions:
-  pull-requests: write
   contents: write
+  pull-requests: write
+  actions: write
 
 jobs:
-  # When a dependabot PR is opened/updated: enable auto-merge
+  # Dependabot PR opened/updated: turn on GitHub auto-merge, so it squash-merges as soon as the
+  # required checks pass. (Auto-merge can merge PRs that touch .github/workflows; a direct
+  # GITHUB_TOKEN merge can't.)
   enable-automerge:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
@@ -22,18 +26,37 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # When main is updated: rebase all open dependabot PRs so they stay current
-  rebase-on-main-push:
+  # CI passed on a Dependabot PR: wait for the auto-merge to land, then dispatch CI on main.
+  # Merges made by GITHUB_TOKEN/auto-merge don't fire `push` workflows, so without this the
+  # CI -> Deploy chain never ran and merged updates never reached prod. GITHUB_TOKEN is
+  # allowed to trigger workflow_dispatch.
+  deploy-after-merge:
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
     steps:
-      - name: Rebase open dependabot PRs
-        run: |
-          gh pr list --repo "$REPO" --author "app/dependabot" --state open --json number \
-            --jq '.[].number' | \
-          while read -r pr; do
-            gh pr comment "$pr" --repo "$REPO" --body "@dependabot rebase"
-          done
+      - name: Wait for merge, then run CI on main
         env:
-          REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          pr=$(gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --state all --json number,author,headRefOid \
+            --jq ".[] | select(.author.login == \"app/dependabot\" and .headRefOid == \"$HEAD_SHA\") | .number" | head -1)
+          if [ -z "$pr" ]; then
+            echo "No Dependabot PR at $HEAD_SHA (superseded by a newer push)."
+            exit 0
+          fi
+          for _ in $(seq 1 40); do
+            state=$(gh pr view "$pr" --repo "$REPO" --json state --jq .state)
+            case "$state" in
+              MERGED) gh workflow run CI --repo "$REPO" --ref main; echo "#$pr merged; CI dispatched on main."; exit 0 ;;
+              CLOSED) echo "#$pr was closed without merging."; exit 0 ;;
+            esac
+            sleep 15
+          done
+          echo "::warning::#$pr not merged after 10 minutes; not dispatching CI on main."

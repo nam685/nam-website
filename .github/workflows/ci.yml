@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Dispatched by dependabot-automerge.yml after it merges (GITHUB_TOKEN merges don't fire `push`).
+  workflow_dispatch:
 
 jobs:
   backend:
