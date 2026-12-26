@@ -10,8 +10,10 @@ MP4_HEAD = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 12  # 24 bytes, looks like an
 
 
 @pytest.fixture()
-def media_root(tmp_path, settings):
+def media_root(tmp_path, settings, monkeypatch):
     settings.MEDIA_ROOT = str(tmp_path)
+    # The real 10 GB headroom would make tests depend on the runner's free disk space.
+    monkeypatch.setattr("website.views.badminton.MIN_FREE_BYTES_AFTER_UPLOAD", 0)
     return tmp_path
 
 
@@ -199,6 +201,31 @@ def test_submit_rate_limited_per_ip(client, media_root):  # noqa: ARG001
     for _ in range(5):
         assert _submit(client).status_code == 201
     assert _submit(client).status_code == 429
+
+
+@pytest.mark.django_db
+def test_submit_global_byte_budget(client, media_root, monkeypatch):  # noqa: ARG001
+    monkeypatch.setattr("website.views.badminton.SUBMIT_BYTES_GLOBAL", 100)
+    assert _submit(client, size=60).status_code == 201
+    assert _submit(client, size=60).status_code == 429  # 120 > 100 announced bytes in the window
+
+
+@pytest.mark.django_db
+def test_byte_budget_does_not_apply_to_admin(client, media_root, monkeypatch, auth_headers):  # noqa: ARG001
+    monkeypatch.setattr("website.views.badminton.SUBMIT_BYTES_GLOBAL", 100)
+    body = {"name": "Nam", "filename": "clip.mp4", "size": 60, "recorded_on": "2026-09-17"}
+    for _ in range(2):
+        res = client.post("/api/badminton/submit/", json.dumps(body), content_type="application/json", **auth_headers)
+        assert res.status_code == 201
+
+
+@pytest.mark.django_db
+def test_submit_refused_when_disk_low(client, media_root, monkeypatch):  # noqa: ARG001
+    monkeypatch.setattr("website.views.badminton.MIN_FREE_BYTES_AFTER_UPLOAD", 10**18)
+    res = _submit(client)
+    assert res.status_code == 503
+    assert "disk" not in res.json()["error"].lower()  # don't tell the public why
+    assert not BadmintonSubmission.objects.exists()
 
 
 @pytest.mark.django_db

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import subprocess
@@ -24,6 +25,8 @@ from website.tasks import sudo_mkdir_p, sudo_read_bytes, sudo_rm_rf, sudo_write_
 from ..auth import require_admin, verify_token
 from ..models import Attachment, Download, Session, Turn
 from ..utils import get_client_ip, parse_json_body, parse_pagination
+
+logger = logging.getLogger(__name__)
 
 _WORKSPACE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _UPLOAD_PATH_RE = re.compile(r"^uploads/\d+(/\d+)?$")
@@ -205,7 +208,10 @@ def slops_submit(request):
     if is_multipart:
         prompt = (request.POST.get("prompt") or "").strip()
         session_id_raw = request.POST.get("session_id")
-        session_id = int(session_id_raw) if session_id_raw else None
+        try:
+            session_id = int(session_id_raw) if session_id_raw else None
+        except ValueError:
+            return JsonResponse({"error": "Invalid session_id"}, status=400)
         files = request.FILES.getlist("files")
     else:
         body, err = parse_json_body(request)
@@ -213,6 +219,8 @@ def slops_submit(request):
             return err
         prompt = body.get("prompt", "").strip()
         session_id = body.get("session_id")
+        if session_id is not None and (isinstance(session_id, bool) or not isinstance(session_id, int)):
+            return JsonResponse({"error": "Invalid session_id"}, status=400)
         files = []
 
     if not prompt:
@@ -277,7 +285,8 @@ def slops_submit(request):
                     size=f.size,
                     content_type=(f.content_type or "")[:100],
                 )
-        except Exception as e:
+        except Exception:
+            logger.exception("slops upload failed (session=%s turn=%s)", session.id, turn.id)
             # Best-effort cleanup: remove dir + turn row.
             rel = _upload_dir_rel(session.id, turn.id)
             if _UPLOAD_PATH_RE.match(rel):
@@ -286,7 +295,7 @@ def slops_submit(request):
                 except Exception:
                     pass
             turn.delete()
-            return JsonResponse({"error": f"Failed to save uploads: {e}"}, status=500)
+            return JsonResponse({"error": "Failed to save uploads"}, status=500)
 
     _update_session_status(session)
     return JsonResponse(_serialize_session(session), status=201)
@@ -529,24 +538,15 @@ def slops_trace(request, session_id):
     )
 
 
-@csrf_exempt
+@require_admin
 def slops_trace_download(request, session_id):
     """GET /api/slops/<id>/trace/download/ — download raw ATIF JSON file (admin only).
 
-    Accepts auth via Authorization header OR ?token= query param (for direct download links).
+    Header auth only: the frontend fetches it and saves a blob, so the 7-day admin token never
+    ends up in a URL (access logs, browser history, Referer).
     """
     if request.method != "GET":
         return JsonResponse({"error": "GET required"}, status=405)
-
-    # Accept token from header or query param (browser downloads can't set headers)
-    token = None
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        token = auth[7:]
-    else:
-        token = request.GET.get("token")
-    if not token or not verify_token(token):
-        return JsonResponse({"error": "Unauthorized"}, status=401)
 
     try:
         s = Session.objects.get(id=session_id)
