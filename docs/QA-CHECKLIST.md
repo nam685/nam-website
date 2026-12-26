@@ -259,6 +259,7 @@ Manual testing checklist for quality audits. Run through this when reviewing the
 - [ ] A failed job shows its error to the admin only (public status just says "analysis failed"); "retry" re-queues it; a stuck running job can be re-queued.
 - [ ] Admin "delete" on a report removes it and its clips (and the player if it was their only report).
 - [ ] `/api/badminton/queue/`, `/approve/`, `/delete/` and all `/worker/` endpoints return 401 without the admin token.
+- [ ] Public uploads stop with "Too many uploads today" once ~10 GB has been announced in 24h, and with a generic "temporarily unavailable" (no mention of disk) when free disk would drop under 10 GB
 
 ## Performance
 
@@ -330,6 +331,7 @@ Manual testing checklist for quality audits. Run through this when reviewing the
 - [ ] Force a turn that errors out (e.g. a prompt klaude can't complete): sidebar badge shows FAILED, not DONE
 - [ ] Submit an image attachment and ask klaude to describe it: read_document's VLM path succeeds (no 401)
 - [ ] Force a turn that errors out while logged out: the error shown is a generic "couldn't be completed" message, not raw provider/technical detail (rate limits, stack traces, endpoint URLs)
+- [ ] Admin: the session menu's trace download saves `atif-session-<id>.json`, and the network tab shows the request with an `Authorization` header and no `?token=` in the URL
 - [ ] Same failed turn while logged in as admin: the real raw error is visible instead
 - [ ] Stats endpoint returns total_sessions, total_turns, success_rate
 - [ ] Submit without files — session appears, turn pending.

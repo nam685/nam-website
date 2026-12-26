@@ -525,13 +525,13 @@ class TestSlopsTraceDownload:
         assert data["schema_version"] == "ATIF-v1.4"
         assert len(data["steps"]) == 1
 
-    def test_download_via_query_token(self, client, admin_token):
+    def test_query_token_rejected(self, client, admin_token):
+        """The admin token must never be accepted from a URL (it would land in logs/history)."""
         s = Session.objects.create(trace_path="/home/klaude/traces/ws/1")
         mock_trace = {"schema_version": "ATIF-v1.4", "steps": []}
         with patch("website.tasks._read_atif_trace", return_value=mock_trace):
             resp = client.get(f"/api/slops/{s.id}/trace/download/?token={admin_token}")
-        assert resp.status_code == 200
-        assert resp["Content-Disposition"] == f'attachment; filename="atif-session-{s.id}.json"'
+        assert resp.status_code == 401
 
     def test_download_not_found(self, client, auth_headers):
         resp = client.get("/api/slops/999/trace/download/", **auth_headers)
@@ -752,6 +752,31 @@ class TestSlopsDeleteCleansDownloads:
 
 @pytest.mark.django_db
 class TestSlopsSubmitWithFiles:
+    @pytest.mark.parametrize("session_id", ["abc", "1.5"])
+    def test_submit_multipart_invalid_session_id(self, client, session_id):
+        f = SimpleUploadedFile("data.csv", b"a,b\n", content_type="text/csv")
+        resp = client.post("/api/slops/submit/", {"prompt": "hi", "session_id": session_id, "files": [f]})
+        assert resp.status_code == 400, resp.content  # not a 500
+
+    @pytest.mark.parametrize("session_id", ["abc", 1.5, True, [1]])
+    def test_submit_json_invalid_session_id(self, client, session_id):
+        resp = client.post(
+            "/api/slops/submit/", {"prompt": "hi", "session_id": session_id}, content_type="application/json"
+        )
+        assert resp.status_code == 400
+
+    @patch("website.views.slops.sudo_rm_rf")
+    @patch(
+        "website.views.slops.sudo_write_file", side_effect=RuntimeError("sudo: /home/klaude/workspace/x: secret path")
+    )
+    @patch("website.views.slops.sudo_mkdir_p")
+    def test_upload_failure_does_not_leak_exception(self, _mkdir, _write, _rm, client):
+        f = SimpleUploadedFile("data.csv", b"a,b\n", content_type="text/csv")
+        resp = client.post("/api/slops/submit/", {"prompt": "hi", "files": [f]})
+        assert resp.status_code == 500
+        assert resp.json() == {"error": "Failed to save uploads"}
+        assert not Turn.objects.exists()
+
     @patch("website.views.slops.sudo_write_file")
     @patch("website.views.slops.sudo_mkdir_p")
     def test_submit_with_single_file(self, mock_mkdir, mock_write, client):

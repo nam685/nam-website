@@ -823,12 +823,19 @@ export default function SlopsPage() {
                                   {actionLoading && activeTurn ? "\u2026" : "Cancel"}
                                 </button>
                                 <button
-                                  onClick={() => {
+                                  onClick={async () => {
                                     setMenuOpen(false);
+                                    // Header auth + blob URL: keeps the admin token out of URLs/logs/history.
+                                    const res = await fetch(`${API}/api/slops/${selected.id}/trace/download/`, {
+                                      headers: { Authorization: `Bearer ${adminToken}` },
+                                    });
+                                    if (!res.ok) return;
+                                    const url = URL.createObjectURL(await res.blob());
                                     const a = document.createElement("a");
-                                    a.href = `${API}/api/slops/${selected.id}/trace/download/?token=${adminToken}`;
+                                    a.href = url;
                                     a.download = `atif-session-${selected.id}.json`;
                                     a.click();
+                                    URL.revokeObjectURL(url);
                                   }}
                                   disabled={!trace?.trace}
                                   style={{

@@ -11,6 +11,7 @@ Report assets live under MEDIA_ROOT/badminton/reports/<submission id>/ and are p
 """
 
 import datetime as dt
+import logging
 import shutil
 from pathlib import Path, PurePosixPath
 
@@ -18,7 +19,7 @@ from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -29,6 +30,8 @@ from ..auth import require_admin, verify_token
 from ..models import BadmintonPlayer, BadmintonSubmission
 from ..utils import get_client_ip, parse_json_body
 
+logger = logging.getLogger(__name__)
+
 MAX_VIDEO_BYTES = 2 * 1024**3
 MAX_CHUNK_BYTES = 16 * 1024**2
 MAX_ASSET_BYTES = 200 * 1024**2
@@ -38,6 +41,9 @@ ASSET_EXTS = {".mp4", ".png", ".jpg", ".jpeg", ".webp", ".json", ".md"}
 SUBMIT_WINDOW = dt.timedelta(hours=24)
 SUBMIT_LIMIT_PER_IP = 5
 SUBMIT_LIMIT_GLOBAL = 30
+# Public uploads can't fill the disk: cap announced bytes per window, and always leave headroom.
+SUBMIT_BYTES_GLOBAL = 10 * 1024**3
+MIN_FREE_BYTES_AFTER_UPLOAD = 10 * 1024**3
 STALE_UPLOAD_AGE = dt.timedelta(hours=24)
 UPLOAD_TOKEN_SALT = "badminton-upload"
 WORKER_SEEN_KEY = "badminton:worker_seen"
@@ -286,6 +292,17 @@ def badminton_submit(request):
         return JsonResponse({"error": "Empty file."}, status=400)
     if size > MAX_VIDEO_BYTES:
         return JsonResponse({"error": "Video too large (max 2 GB)."}, status=413)
+    if not _is_admin(request):
+        announced = (
+            BadmintonSubmission.objects.filter(created_at__gte=now - SUBMIT_WINDOW).aggregate(t=Sum("size_bytes"))["t"]
+            or 0
+        )
+        if announced + size > SUBMIT_BYTES_GLOBAL:
+            return JsonResponse({"error": "Too many uploads today. Try again tomorrow."}, status=429)
+    _media_root().mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(_media_root()).free - size < MIN_FREE_BYTES_AFTER_UPLOAD:
+        logger.error("badminton upload refused: low disk space")
+        return JsonResponse({"error": "Uploads are temporarily unavailable. Try again later."}, status=503)
 
     height, err_msg = _parse_height(body.get("height_m"))
     if err_msg:
